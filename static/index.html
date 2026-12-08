@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GTD Board</title>
+<style>
+  :root {
+    --bg: #0f141b;
+    --panel: #1a2230;
+    --panel2: #222d40;
+    --border: #2e3a52;
+    --text: #e6ecf5;
+    --muted: #8b98ad;
+    --a: #e5484d;
+    --b: #f5a524;
+    --c: #3e9ef7;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+  header h1 { font-size: 18px; font-weight: 650; }
+  header span { color: var(--muted); font-size: 13px; }
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    padding: 16px 20px 20px;
+    align-items: start;
+  }
+  .column {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    min-height: 200px;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 110px);
+  }
+  .column.drag-over { border-color: var(--accent); background: var(--panel2); }
+  .col-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .badge {
+    width: 26px; height: 26px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 14px;
+    color: #fff;
+    background: var(--accent);
+  }
+  .col-head h2 { font-size: 15px; font-weight: 600; }
+  .count { margin-left: auto; color: var(--muted); font-size: 13px; }
+  .cards {
+    list-style: none;
+    padding: 10px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1;
+  }
+  .card {
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 10px 12px;
+    cursor: grab;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    user-select: none;
+  }
+  .card.dragging { opacity: 0.4; }
+  .card .title { flex: 1; font-size: 14px; line-height: 1.4; word-break: break-word; }
+  .card .del {
+    border: none;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 15px;
+    line-height: 1;
+    padding: 2px 4px;
+    border-radius: 4px;
+  }
+  .card .del:hover { color: var(--a); background: rgba(229,72,77,.12); }
+  .add-form {
+    display: flex;
+    gap: 8px;
+    padding: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .add-form input {
+    flex: 1;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 8px 10px;
+    font-size: 14px;
+    outline: none;
+  }
+  .add-form input:focus { border-color: var(--accent); }
+  .add-form button {
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .col-a { --accent: var(--a); }
+  .col-b { --accent: var(--b); }
+  .col-c { --accent: var(--c); }
+  .empty {
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+    padding: 18px 8px;
+  }
+  @media (max-width: 760px) {
+    main { grid-template-columns: 1fr; }
+    .column { max-height: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>GTD Board</h1>
+  <span>A = wichtig &amp; dringend &middot; B = wichtig &middot; C = optional</span>
+</header>
+<main id="board"></main>
+
+<script>
+const CATEGORIES = [
+  { id: "A", label: "A – Priorität" },
+  { id: "B", label: "B – Wichtig" },
+  { id: "C", label: "C – Optional" },
+];
+
+const board = document.getElementById("board");
+let cards = [];
+let dragId = null;
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+async function load() {
+  cards = await api("/api/cards");
+  render();
+}
+
+function cardsIn(cat) {
+  return cards
+    .filter((c) => c.category === cat)
+    .sort((a, b) => a.position - b.position || a.id - b.id);
+}
+
+function render() {
+  board.innerHTML = "";
+  for (const cat of CATEGORIES) {
+    const col = document.createElement("section");
+    col.className = `column col-${cat.id.toLowerCase()}`;
+    col.dataset.category = cat.id;
+
+    const list = cardsIn(cat.id);
+    col.innerHTML = `
+      <div class="col-head">
+        <span class="badge">${cat.id}</span>
+        <h2>${cat.label}</h2>
+        <span class="count">${list.length}</span>
+      </div>
+      <ul class="cards"></ul>
+      <form class="add-form">
+        <input type="text" placeholder="Neue Aufgabe …" maxlength="300" required>
+        <button type="submit">+</button>
+      </form>
+    `;
+
+    const ul = col.querySelector(".cards");
+    if (list.length === 0) {
+      const li = document.createElement("li");
+      li.className = "empty";
+      li.textContent = "Hier per Drag & Drop ablegen";
+      ul.appendChild(li);
+    }
+    for (const card of list) {
+      const li = document.createElement("li");
+      li.className = "card";
+      li.draggable = true;
+      li.dataset.id = card.id;
+      li.innerHTML = `
+        <span class="title"></span>
+        <button class="del" title="Löschen">×</button>
+      `;
+      li.querySelector(".title").textContent = card.title;
+
+      li.addEventListener("dragstart", (e) => {
+        dragId = card.id;
+        li.classList.add("dragging");
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", String(card.id));
+      });
+      li.addEventListener("dragend", () => {
+        dragId = null;
+        li.classList.remove("dragging");
+        document.querySelectorAll(".column").forEach((c) => c.classList.remove("drag-over"));
+      });
+      li.querySelector(".del").addEventListener("click", async () => {
+        await api(`/api/cards/${card.id}`, { method: "DELETE" });
+        await load();
+      });
+      li.querySelector(".title").addEventListener("dblclick", async () => {
+        const t = prompt("Titel bearbeiten:", card.title);
+        if (t && t.trim() && t.trim() !== card.title) {
+          await api(`/api/cards/${card.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ title: t.trim() }),
+          });
+          await load();
+        }
+      });
+      ul.appendChild(li);
+    }
+
+    ul.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      col.classList.add("drag-over");
+    });
+    ul.addEventListener("dragleave", (e) => {
+      if (!col.contains(e.relatedTarget)) col.classList.remove("drag-over");
+    });
+    ul.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      col.classList.remove("drag-over");
+      if (dragId === null) return;
+      const afterEl = [...ul.querySelectorAll(".card:not(.dragging)")]
+        .find((el) => e.clientY < el.getBoundingClientRect().top + el.offsetHeight / 2);
+      const siblings = cardsIn(cat.id).filter((c) => c.id !== dragId);
+      const index = afterEl ? siblings.findIndex((c) => c.id === Number(afterEl.dataset.id)) : siblings.length;
+      await api(`/api/cards/${dragId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ category: cat.id, index }),
+      });
+      await load();
+    });
+
+    col.querySelector(".add-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = e.target.querySelector("input");
+      const title = input.value.trim();
+      if (!title) return;
+      await api("/api/cards", {
+        method: "POST",
+        body: JSON.stringify({ title, category: cat.id }),
+      });
+      input.value = "";
+      await load();
+    });
+
+    board.appendChild(col);
+  }
+}
+
+load().catch((err) => {
+  board.innerHTML = `<p style="color:#e5484d;padding:20px">Fehler: ${err.message}</p>`;
+});
+</script>
+</body>
+</html>
